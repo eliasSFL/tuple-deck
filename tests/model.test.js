@@ -5,7 +5,7 @@ import {
     Status, callPhase, callTitle, callerName, captureCalls, deriveStatus, firstUrl,
     DEFAULT_REACTIONS, applyMediaLog, connectArgs, formatDuration, holdOnFailure, terminalArgv, joinNames, notificationCards, ongoingCallLabel, ongoingCalls,
     parseHelpCommands, parseReactions, parseSettings, participantsOf, reactionLabel, roomLabel, searchHits,
-    selfMuted, sortContacts,
+    selfMuted, selfPresence, sidebarsOf, sortContacts,
 } from '../build/lib/model.js';
 import {cleanError} from '../build/lib/cli.js';
 
@@ -62,6 +62,30 @@ eq(callerName({participants: [ada]}, ME), 'Ada Lovelace', 'caller name');
 eq(joinNames(['A', 'B', 'C']), 'A, B and C', 'joinNames 3');
 eq(formatDuration(65), '1:05', 'duration m:ss');
 eq(formatDuration(3725), '1:02:05', 'duration h:mm:ss');
+
+// -- team room presence and sidebars (shapes from the v2026_12_11.0 binary) ------------
+eq(selfPresence({participants: [{id: ME, name: 'Alex', presence: 'listening'}, {id: 1, presence: 'afk'}]}, ME),
+    'listening', 'own presence from state');
+eq(selfPresence({participants: [{id: ME, name: 'Alex'}]}, ME), null, 'no presence outside team rooms');
+const sidebarList = {
+    call_id: 'c1',
+    groups: [
+        {id: 7, is_main: false, title: '', members: [ada, {id: 5, short_name: 'Margaret'}], invited: [{id: ME}]},
+        {id: 0, is_main: true, title: '', members: [{id: ME, full_name: 'Alex Doe', short_name: 'Alex'}], invited: []},
+        {id: 9, is_main: false, title: 'Rate limits', members: [{id: 6, full_name: 'Linus T'}], invited: null},
+    ],
+    invites: [],
+};
+const sb = sidebarsOf(sidebarList, ME);
+eq(sb.groups.map(g => [g.id, g.label, g.people, g.mine, g.invitedMe]), [
+    ['0', 'Main', ['You'], true, false],
+    ['7', 'Sidebar with Ada and Margaret', ['Ada', 'Margaret'], false, true],
+    ['9', 'Rate limits', ['Linus'], false, false],
+], 'sidebar list: Main first, labels, invites');
+eq(sb.current.isMain, true, 'you are in Main');
+eq(sb.groups[1].memberIds, ['1', '5'], 'member ids');
+eq(sidebarsOf({error: 'not in a team room call'}, ME), null, 'no groups -> null');
+eq(sidebarsOf(null, ME), null, 'nothing -> null');
 
 // -- contacts / rooms -----------------------------------------------------------
 const contacts = [

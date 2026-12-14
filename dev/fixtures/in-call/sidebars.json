@@ -1,0 +1,11 @@
+{"call_id": "c0ffee12-3456-7890-abcd-ef0123456789",
+ "groups": [
+   {"id": 0, "is_main": true, "title": "",
+    "members": [{"id": 1000, "full_name": "Alex Doe", "short_name": "Alex", "email": "you@example.com"},
+                {"id": 5, "full_name": "Margaret Hamilton", "short_name": "Margaret", "email": "margaret@example.com"}],
+    "invited": []},
+   {"id": 7, "is_main": false, "title": "Rate limits",
+    "members": [{"id": 2, "full_name": "Ada Lovelace", "short_name": "Ada", "email": "ada@example.com"}],
+    "invited": [{"id": 1000, "full_name": "Alex Doe", "short_name": "Alex", "email": "you@example.com"}]}
+ ],
+ "invites": []}

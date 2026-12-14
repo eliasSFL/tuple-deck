@@ -15,8 +15,10 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot');
@@ -100,6 +102,15 @@ export default class TestHelper extends Extension {
     async _click(actor) {
         if (!actor)
             throw new Error('click: no actor');
+        // An open submenu scrolls once the menu fills the screen: bring the
+        // actor into view first, or the click lands on whatever is there.
+        let view = actor.get_parent();
+        while (view && !(view instanceof St.ScrollView))
+            view = view.get_parent();
+        if (view) {
+            ensureActorVisibleInScrollView(view, actor);
+            await wait(400);
+        }
         const [x, y] = actor.get_transformed_position();
         const [w, h] = actor.get_transformed_size();
         this._log(`  click ${actor.constructor.name} at ${Math.round(x + w / 2)},${Math.round(y + h / 2)} (${Math.round(w)}x${Math.round(h)}, mapped=${actor.mapped})`);

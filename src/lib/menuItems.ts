@@ -6,7 +6,7 @@ import St from 'gi://St';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    type CallMember, type CaptureCall, type Contact, type OngoingCall, type Room,
+    type CallMember, type CaptureCall, type Contact, type OngoingCall, type Room, type Sidebar,
     formatDuration, formatWhen, isOnline, joinNames, ongoingCallLabel, personName, roomLabel,
     roomOccupants,
 } from './model.js';
@@ -240,7 +240,10 @@ export class RoomItem extends PopupMenu.PopupBaseMenuItem {
     }
 }
 
-/** Someone on the current call; others get a remove button. */
+/**
+ * Someone on the current call; others get a remove button and, on a team room
+ * call, one that starts a sidebar with them or invites them to yours.
+ */
 export class ParticipantItem extends PopupMenu.PopupBaseMenuItem {
     static {
         GObject.registerClass(this);
@@ -249,26 +252,82 @@ export class ParticipantItem extends PopupMenu.PopupBaseMenuItem {
     participant!: CallMember;
     private _mic: St.Icon;
     private _name: St.Label;
+    _sidebar: St.Button;
+    private _sidebarMode: 'start' | 'invite' | null = null;
     private _remove: St.Button;
 
-    constructor({onRemove}: {onRemove: (participant: CallMember) => void}) {
+    constructor({onRemove, onSidebar}: {
+        onRemove: (participant: CallMember) => void,
+        onSidebar: (participant: CallMember, invite: boolean) => void,
+    }) {
         super({activate: false, style_class: 'tuple-deck-row'});
         this._mic = new St.Icon({style_class: 'popup-menu-icon', y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._mic);
         this._name = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._name);
         this.label_actor = this._name;
+        this._sidebar = iconButton('network-workgroup-symbolic', 'Start a sidebar',
+            () => onSidebar(this.participant, this._sidebarMode === 'invite'));
+        this.add_child(this._sidebar);
         this._remove = iconButton('window-close-symbolic', 'Remove from call', () => onRemove(this.participant));
         this.add_child(this._remove);
     }
 
-    update(participant: CallMember) {
+    /** `sidebar`: whether the sidebar button starts one with them, invites them to yours, or is hidden. */
+    update(participant: CallMember, {sidebar = null}: {sidebar?: 'start' | 'invite' | null} = {}) {
         this.participant = participant;
         this._name.text = participant.isSelf ? `${participant.name} (you)` : participant.name;
         this._mic.icon_name = participant.muted
             ? 'microphone-disabled-symbolic' : 'audio-input-microphone-symbolic';
         this._mic.opacity = participant.muted === null ? 0 : 255;
         this._remove.visible = !participant.isSelf;
+        this._sidebarMode = participant.isSelf ? null : sidebar;
+        this._sidebar.visible = this._sidebarMode !== null;
+        this._sidebar.accessible_name = this._sidebarMode === 'invite'
+            ? `Invite ${participant.name} to your sidebar` : `Start a sidebar with ${participant.name}`;
+    }
+}
+
+/** Main or a sidebar on a team room call: click moves you there; a check marks where you are. */
+export class SidebarItem extends PopupMenu.PopupBaseMenuItem {
+    static {
+        GObject.registerClass(this);
+    }
+
+    sidebar!: Sidebar;
+    private _check: St.Icon;
+    private _name: St.Label;
+    private _detail: St.Label;
+
+    constructor({onActivate}: {onActivate: (sidebar: Sidebar) => void}) {
+        super({style_class: 'tuple-deck-row'});
+        // An icon rather than an ornament: rows without one would lose the
+        // space and stop lining up.
+        this._check = new St.Icon({
+            icon_name: 'object-select-symbolic',
+            style_class: 'popup-menu-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.add_child(this._check);
+        const {box, title, subtitle} = twoLineLabel();
+        this._name = title;
+        this._detail = subtitle;
+        this.add_child(box);
+        this.label_actor = title;
+        this.connect('activate', () => {
+            if (!this.sidebar.mine)
+                onActivate(this.sidebar);
+        });
+    }
+
+    update(sidebar: Sidebar) {
+        this.sidebar = sidebar;
+        this._name.text = sidebar.label;
+        const people = sidebar.people.length ? joinNames(sidebar.people) : 'Nobody';
+        setSubtitle(this._detail, sidebar.invitedMe && !sidebar.mine ? `Invited you · ${people}` : people);
+        this._check.opacity = sidebar.mine ? 255 : 0;
+        this.accessible_name = sidebar.mine ? `${sidebar.label} (you are here)`
+            : sidebar.isMain ? 'Go back to Main' : `Join ${sidebar.label}`;
     }
 }
 
@@ -379,6 +438,50 @@ export class ReactionRowItem extends PopupMenu.PopupBaseMenuItem {
             });
             this._buttons.set(name, button);
             this.add_child(button);
+        }
+    }
+}
+
+/**
+ * One row of buttons picking one value (your presence on a team room call),
+ * with the current one highlighted; clicking another closes the menu.
+ */
+export class ChoiceRowItem extends PopupMenu.PopupBaseMenuItem {
+    static {
+        GObject.registerClass(this);
+    }
+
+    _buttons: Map<string, St.Button>;
+    private _value: string | null = null;
+
+    constructor(choices: ReadonlyArray<{value: string, label: string, detail: string}>, onChoose: (value: string) => void) {
+        super({activate: false, can_focus: false, style_class: 'tuple-deck-reaction-row'});
+        this._buttons = new Map();
+        for (const {value, label, detail} of choices) {
+            const button = new St.Button({
+                label,
+                style_class: 'tuple-deck-reaction-button tuple-deck-choice-button',
+                can_focus: true,
+                accessible_name: `${label}: ${detail}`,
+                x_expand: true,
+            });
+            button.connect('clicked', () => {
+                if (value !== this._value)
+                    onChoose(value);
+                this.activate(Clutter.get_current_event());
+            });
+            this._buttons.set(value, button);
+            this.add_child(button);
+        }
+    }
+
+    setValue(value: string | null) {
+        this._value = value;
+        for (const [v, button] of this._buttons) {
+            if (v === value)
+                button.add_style_pseudo_class('checked');
+            else
+                button.remove_style_pseudo_class('checked');
         }
     }
 }

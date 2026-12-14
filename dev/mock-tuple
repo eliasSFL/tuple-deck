@@ -28,6 +28,7 @@ Available Commands:
   notifications External call notifications
   rooms         Rooms and persistent spaces
   screen        Capture the shared screen
+  sidebar       Sidebars on a team room call: list them, and move between them
   start         Ensure the daemon is started
   state         Show current application state
   stop          Stop the daemon
@@ -59,6 +60,7 @@ Available Commands:
   lower-hand   Lower your raised hand
   mute         Mute your microphone
   participants Manage call participants
+  presence     Show or set your presence on a team room call
   raise-hand   Raise your hand on your webcam tile
   react        Send a reaction
   start        Start a call with someone or a machine ID from "machines list"
@@ -150,6 +152,23 @@ def main():
     elif args[:2] == ["call", "edit"] and "--title" in args:
         with open(path("call-title.txt"), "w") as f:
             f.write(args[args.index("--title") + 1])
+        print("{}")
+    elif args[:2] == ["sidebar", "list"]:
+        # Only team room calls have sidebars.
+        text = read("sidebars.json") if json.loads(read("state.json", "{}")).get("in_call") else None
+        if text is None:
+            print('{"error":"not on a team room call"}')
+            sys.exit(1)
+        print(text)
+    elif args[:2] == ["call", "presence"] and len(args) > 2:
+        # Like Tuple, report the new presence on your participant in `state`.
+        state = json.loads(read("state.json", "{}"))
+        me = (state.get("user") or {}).get("id")
+        for p in (state.get("call") or {}).get("participants") or []:
+            if isinstance(p, dict) and p.get("id") == me:
+                p["presence"] = args[2]
+        with open(path("state.json"), "w") as f:
+            json.dump(state, f)
         print("{}")
     elif args[:2] == ["call", "list"]:
         print(read("calls.json", "[]"))

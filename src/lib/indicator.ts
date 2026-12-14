@@ -8,13 +8,14 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    ContactItem, HeaderItem, HistoryItem, LiveCallItem, ParticipantItem, ReactionRowItem, RoomItem,
-    syncItems,
+    ChoiceRowItem, ContactItem, HeaderItem, HistoryItem, LiveCallItem, ParticipantItem, ReactionRowItem, RoomItem,
+    SidebarItem, syncItems,
 } from './menuItems.js';
 import {
-    type Call, type Id, type Machine, type OngoingCall, type Reactions, type TupleState,
-    Status, callStartedAt, callTitle, callerName, formatDuration, isOnline,
-    isSelfSharing, participantsOf, reactionLabel, selfMuted, sharerId, sortContacts, sortRooms,
+    type Call, type CallMember, type Id, type Machine, type OngoingCall, type Reactions, type Sidebar, type Sidebars,
+    type TupleState, PRESENCES, Status, callStartedAt, callTitle, callerName, formatDuration, isOnline,
+    isSelfSharing, participantsOf, presenceLabel, reactionLabel, selfMuted, selfPresence, sharerId,
+    sortContacts, sortRooms,
 } from './model.js';
 import type {Actions} from './actions.js';
 import type {TupleStore} from './store.js';
@@ -50,6 +51,10 @@ export class TupleIndicator extends PanelMenu.Button {
     private _webcamGuess: boolean;
     private _capturingGuess: boolean;
     private _handGuess: boolean;
+    /** The presence you last picked, for when `state` doesn't report it. */
+    private _presenceGuess: string | null = null;
+    /** `sidebar list` for the current call; null outside a team room call. */
+    private _sidebars: Sidebars | null = null;
     /** `call show` for the current call: the title and summary `state` leaves out. */
     private _callDetails: Call | null = null;
     private _reactionsKey: string | null;
@@ -60,6 +65,7 @@ export class TupleIndicator extends PanelMenu.Button {
     private _roomItems: Map<string, RoomItem>;
     private _participantItems: Map<string, ParticipantItem>;
     private _liveCallItems: Map<string, LiveCallItem>;
+    private _sidebarItems = new Map<string, SidebarItem>();
     private _liveCalls: OngoingCall[];
     private _machines: Machine[] = [];
 
@@ -89,6 +95,11 @@ export class TupleIndicator extends PanelMenu.Button {
     private _reactionsSection!: PopupMenu.PopupMenuSection;
     private _captureSwitch!: PopupMenu.PopupSwitchMenuItem;
     private _participantsSub!: PopupMenu.PopupSubMenuMenuItem;
+    private _sidebarsSub!: PopupMenu.PopupSubMenuMenuItem;
+    private _presenceRow!: ChoiceRowItem;
+    private _presenceSeparator!: PopupMenu.PopupSeparatorMenuItem;
+    private _sidebarList!: PopupMenu.PopupMenuSection;
+    private _sidebarRenameItem!: LabelItem;
     private _moreSub!: PopupMenu.PopupSubMenuMenuItem;
     private _snapshotItem!: LabelItem;
     private _renameButton!: St.Button;
@@ -265,6 +276,7 @@ export class TupleIndicator extends PanelMenu.Button {
         this._muteSwitch = new PopupMenu.PopupSwitchMenuItem('Mute microphone', false);
         this._onToggle(this._muteSwitch, async state => {
             this._mutedGuess = state;
+            this._becomePresentIf(!state);
             this._syncPanel();
             const result = await this._actions.setMuted(state);
             if (!result.ok) {
@@ -296,6 +308,7 @@ export class TupleIndicator extends PanelMenu.Button {
         this._participantsSub = new PopupMenu.PopupSubMenuMenuItem('Participants', true);
         this._participantsSub.icon!.icon_name = 'system-users-symbolic';
         section.addMenuItem(this._participantsSub);
+        this._buildSidebars(section);
 
         // Less frequent call actions live in one submenu to keep the menu
         // short enough for a laptop screen.
@@ -334,6 +347,54 @@ export class TupleIndicator extends PanelMenu.Button {
         this._leaveItem = this._item('Leave call', () => this._actions.leave(), 'call-stop-symbolic');
         this._leaveItem.add_style_class_name('tuple-deck-destructive');
         section.addMenuItem(this._leaveItem);
+    }
+
+    /**
+     * Team room calls: your presence in Main, and Main and its sidebars to
+     * move between. Shown once `sidebar list` answers for the call.
+     */
+    private _buildSidebars(section: PopupMenu.PopupMenuSection) {
+        this._sidebarsSub = new PopupMenu.PopupSubMenuMenuItem('Main', true);
+        this._sidebarsSub.icon!.icon_name = 'network-workgroup-symbolic';
+        const menu = this._sidebarsSub.menu;
+        // One row, so Main and the sidebars still fit on a laptop screen.
+        this._presenceRow = new ChoiceRowItem(PRESENCES, value => this._setPresence(value));
+        menu.addMenuItem(this._presenceRow);
+        this._presenceSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        menu.addMenuItem(this._presenceSeparator);
+        this._sidebarList = new PopupMenu.PopupMenuSection();
+        menu.addMenuItem(this._sidebarList);
+        this._sidebarRenameItem = this._item('Name this sidebar…', async () => {
+            if (await this._actions.renameSidebar(this._sidebars?.current?.title ?? ''))
+                await this._loadSidebars();
+        }, 'document-edit-symbolic');
+        menu.addMenuItem(this._sidebarRenameItem);
+        menu.connectObject('open-state-changed', (_m: unknown, open: boolean) => {
+            if (open)
+                this._loadSidebars();
+        }, this);
+        section.addMenuItem(this._sidebarsSub);
+    }
+
+    private async _setPresence(value: string) {
+        const previous = this._presenceGuess;
+        this._presenceGuess = value;
+        this._sync();
+        const result = await this._actions.setPresence(value);
+        if (!result.ok) {
+            this._presenceGuess = previous;
+            this._sync();
+        }
+    }
+
+    private async _joinSidebar(sidebar: Sidebar) {
+        await this._actions.joinSidebar(sidebar);
+        await this._loadSidebars();
+    }
+
+    private async _sidebarWith(participant: CallMember, invite: boolean) {
+        await this._actions.sidebarWith(participant, invite);
+        await this._loadSidebars();
     }
 
     private _buildLiveCalls() {
@@ -409,7 +470,18 @@ export class TupleIndicator extends PanelMenu.Button {
         const guest = settings.find(s => s.name === 'guest-mode');
         this._guestMode = guest ? guest.value : null;
         if (status === Status.IN_CALL)
-            await this._loadCallDetails();
+            await Promise.all([this._loadCallDetails(), this._loadSidebars()]);
+        this._sync();
+    }
+
+    private async _loadSidebars() {
+        if (!this._store.has('sidebar') || this._store.status !== Status.IN_CALL)
+            return;
+        const callKey = this._callKey;
+        const sidebars = await this._actions.sidebars();
+        if (callKey !== this._callKey)
+            return;
+        this._sidebars = sidebars;
         this._sync();
     }
 
@@ -480,6 +552,8 @@ export class TupleIndicator extends PanelMenu.Button {
             this._webcamGuess = false;
             this._capturingGuess = false;
             this._handGuess = false;
+            this._presenceGuess = null;
+            this._sidebars = null;
         }
 
         // `call list` may include the call you are already on.
@@ -600,12 +674,56 @@ export class TupleIndicator extends PanelMenu.Button {
             this._agentButton, !outgoing && this._store.has('connect'),
         );
 
+        const sidebars = this._syncSidebars(call, selfId, !outgoing);
+        const current = sidebars?.current;
+        const inSidebar = !!current && !current.isMain;
+        const sidebarMode = (p: {id: Id | null}) => {
+            if (!sidebars)
+                return null;
+            if (!inSidebar)
+                return 'start';
+            return current.memberIds.includes(String(p.id)) ? null : 'invite';
+        };
+
         this._participantsSub.label.text = `Participants (${participants.length})`;
         syncItems(this._participantsSub.menu, this._participantItems, participants, {
             keyOf: p => p.key,
-            create: () => new ParticipantItem({onRemove: p => this._actions.removeParticipant(p)}),
-            update: (item, p) => item.update(p),
+            create: () => new ParticipantItem({
+                onRemove: p => this._actions.removeParticipant(p),
+                onSidebar: (p, invite) => this._sidebarWith(p, invite),
+            }),
+            update: (item, p) => item.update(p, {sidebar: sidebarMode(p)}),
         });
+    }
+
+    /**
+     * Fills the Main / sidebars submenu, and shows it only on a team room
+     * call. Returns the sidebars when it's shown.
+     */
+    private _syncSidebars(call: Call | null, selfId: Id | null, show: boolean): Sidebars | null {
+        const sidebars = show && this._store.has('sidebar') ? this._sidebars : null;
+        this._sidebarsSub.visible = !!sidebars;
+        if (!sidebars)
+            return null;
+        const current = sidebars.current;
+        const inSidebar = !!current && !current.isMain;
+        // In a sidebar everyone is present, so presence only matters in Main.
+        const showPresence = !inSidebar && this._store.has('call presence');
+        const presence = selfPresence(call, selfId) ?? this._presenceGuess ?? 'present';
+        this._sidebarsSub.label.text = inSidebar ? current.label
+            : showPresence ? `Main · ${presenceLabel(presence)}` : 'Main';
+        setVisible(
+            this._presenceRow, showPresence,
+            this._presenceSeparator, showPresence,
+            this._sidebarRenameItem, inSidebar,
+        );
+        this._presenceRow.setValue(presence);
+        syncItems(this._sidebarList, this._sidebarItems, sidebars.groups, {
+            keyOf: g => (g.isMain ? 'main' : `sidebar-${g.id}`),
+            create: () => new SidebarItem({onActivate: g => this._joinSidebar(g)}),
+            update: (item, g) => item.update(g),
+        });
+        return sidebars;
     }
 
     /**
@@ -620,6 +738,15 @@ export class TupleIndicator extends PanelMenu.Button {
             if (!this._settingSwitch)
                 handler(state);
         });
+    }
+
+    /**
+     * Unmuting or sharing your screen or webcam makes you present again on a
+     * team room call; for when `state` doesn't report presence.
+     */
+    private _becomePresentIf(turnedOn: boolean) {
+        if (turnedOn && this._presenceGuess)
+            this._presenceGuess = 'present';
     }
 
     /** Shows `state` on a switch without running its command. */
@@ -643,6 +770,7 @@ export class TupleIndicator extends PanelMenu.Button {
         const item = new PopupMenu.PopupSwitchMenuItem(label, false);
         this._onToggle(item, async state => {
             setGuess(state);
+            this._becomePresentIf(state);
             const result = await run(state);
             if (!result.ok)
                 setGuess(!state);

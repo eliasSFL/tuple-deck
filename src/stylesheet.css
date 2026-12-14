@@ -83,6 +83,11 @@
   background-color: rgba(127, 127, 127, 0.25);
 }
 
+.tuple-deck-choice-button:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+
 .tuple-deck-destructive {
   color: #ff7b63;
 }

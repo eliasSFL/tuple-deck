@@ -40,6 +40,7 @@ export interface Room {
 
 export interface Participant extends Person {
     muted?: boolean;
+    presence?: string | null;   // on team room calls: present | listening | focused | afk
 }
 
 export interface Call {
@@ -235,6 +236,7 @@ export interface CallMember {
     shortName: string;
     email: string | null;
     muted: boolean | null;      // null: the payload doesn't say
+    presence: string | null;    // null outside team room calls
     isSelf: boolean;
 }
 
@@ -251,6 +253,7 @@ export function participantsOf(call: Call | null | undefined, selfId: Id | null 
             shortName: shortName(obj),
             email: obj.email ?? null,
             muted: typeof obj.muted === 'boolean' ? obj.muted : null,
+            presence: typeof obj.presence === 'string' && obj.presence ? obj.presence : null,
             isSelf: selfId !== undefined && selfId !== null && String(id) === String(selfId),
         };
     });
@@ -294,6 +297,74 @@ export function joinNames(names: string[]): string {
 export function selfMuted(call: Call | null | undefined, selfId: Id | null | undefined): boolean | null {
     const me = participantsOf(call, selfId).find(p => p.isSelf);
     return me ? me.muted : null;
+}
+
+// -- team room presence and sidebars -------------------------------------------
+
+/** What `tuple call presence` accepts, in menu order. */
+export const PRESENCES: ReadonlyArray<{value: string, label: string, detail: string}> = Object.freeze([
+    {value: 'present', label: 'Present', detail: 'Take part'},
+    {value: 'listening', label: 'Listening', detail: 'Hear Main quietly, mic off'},
+    {value: 'focused', label: 'Focused', detail: 'Hear no one'},
+    {value: 'afk', label: 'Away', detail: 'Hear no one'},
+]);
+
+export function presenceLabel(value: string | null | undefined): string {
+    return PRESENCES.find(p => p.value === value)?.label ?? reactionLabel(value || 'present');
+}
+
+/** Your presence on a team room call, or null when the call payload doesn't say. */
+export function selfPresence(call: Call | null | undefined, selfId: Id | null | undefined): string | null {
+    return participantsOf(call, selfId).find(p => p.isSelf)?.presence ?? null;
+}
+
+/** Main or one sidebar of a team room call, from `tuple sidebar list`. */
+export interface Sidebar {
+    id: string;                 // what `sidebar join` takes
+    isMain: boolean;
+    title: string;              // the sidebar's own title, '' if none
+    label: string;              // for display
+    people: string[];           // who is in it; you first, as "You"
+    memberIds: string[];
+    mine: boolean;              // you are in it
+    invitedMe: boolean;         // you have an invite to it
+}
+
+export interface Sidebars {
+    groups: Sidebar[];          // Main first
+    current: Sidebar | null;    // the one you are in
+}
+
+/**
+ * Normalizes `sidebar list` output: {call_id, groups: [{id, is_main, title,
+ * members, invited}], invites}. Null when it has no groups (not a team room
+ * call, or a shape this doesn't know).
+ */
+export function sidebarsOf(data: Json, selfId: Id | null | undefined): Sidebars | null {
+    const raw = asList(data, 'groups', 'sidebars');
+    if (!raw.length)
+        return null;
+    const isSelf = (p: Json) => selfId !== null && selfId !== undefined &&
+        p && typeof p === 'object' && String(p.id ?? p.user_id) === String(selfId);
+    const groups = raw.filter(g => g && typeof g === 'object').map(g => {
+        const members = asList(g.members, 'members');
+        const others = members.filter(p => !isSelf(p)).map(p => shortName(p));
+        const mine = members.some(isSelf);
+        const isMain = !!g.is_main;
+        const title = String(g.title ?? '').trim();
+        return {
+            id: String(g.id ?? ''),
+            isMain,
+            title,
+            label: isMain ? 'Main' : title || (others.length ? `Sidebar with ${joinNames(others)}` : 'Sidebar'),
+            people: mine ? ['You', ...others] : others,
+            memberIds: members.map(p => String(p?.id ?? p?.user_id ?? '')).filter(Boolean),
+            mine,
+            invitedMe: asList(g.invited, 'invited').some(isSelf),
+        };
+    }).filter(g => g.id || g.isMain);
+    groups.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+    return groups.length ? {groups, current: groups.find(g => g.mine) ?? null} : null;
 }
 
 export function sharerId(call: Call | null | undefined): Id | null {

@@ -9,9 +9,9 @@ import {EXIT_CALL_UNANSWERED, type RunResult, type TupleCli, findProgram} from '
 import {confirm, openSearchDialog, promptLoginCode, promptText} from './dialogs.js';
 import {
     type CallMember, type CaptureCall, type Contact, type Id, type Machine, type OngoingCall,
-    type Room, type TupleSetting,
+    type Room, type Sidebar, type Sidebars, type TupleSetting,
     type Call, Status, captureCalls, connectArgs, holdOnFailure, terminalArgv, contactRef, firstUrl, machinesOf, ongoingCallLabel, ongoingCalls,
-    parseSettings, personName, personalRoom, roomLabel, searchHits,
+    parseSettings, personName, personalRoom, presenceLabel, roomLabel, searchHits, sidebarsOf,
 } from './model.js';
 import {type Notifier, Urgency} from './notify.js';
 import type {TupleStore} from './store.js';
@@ -246,6 +246,47 @@ export class Actions {
         return this._do(['call', 'participants', 'remove', participant.email ?? participant.name], {
             label: `Removing ${participant.name}`,
         });
+    }
+
+    // -- team room presence and sidebars -------------------------------------
+
+    setPresence(presence: string): Promise<RunResult> {
+        return this._do(['call', 'presence', presence], {label: `Changing your presence to ${presenceLabel(presence)}`});
+    }
+
+    /** Main and the sidebars of the current call; null outside a team room call or on error. */
+    async sidebars(): Promise<Sidebars | null> {
+        const result = await this._cli.run(['sidebar', 'list'], {timeout: 10});
+        return result.ok ? sidebarsOf(result.data, this._store.selfId) : null;
+    }
+
+    /** Moves into `sidebar` (accepting an invite to it), or back to Main. */
+    joinSidebar(sidebar: Sidebar): Promise<RunResult> {
+        if (sidebar.isMain)
+            return this._do(['sidebar', 'leave'], {label: 'Going back to Main'});
+        return this._do(['sidebar', 'join', sidebar.id], {label: `Joining ${sidebar.label}`});
+    }
+
+    /** Starts a sidebar with someone on the call, or invites them to the one you're in. */
+    sidebarWith(participant: CallMember, invite: boolean): Promise<RunResult> {
+        return this._do(['sidebar', invite ? 'invite' : 'start', participant.email ?? participant.name], {
+            label: invite ? `Inviting ${participant.name}` : `Starting a sidebar with ${participant.name}`,
+        });
+    }
+
+    /** Asks for a new title for your sidebar and sets it; resolves true when changed. */
+    async renameSidebar(currentTitle: string): Promise<boolean> {
+        const title = await promptText({
+            title: 'Name this sidebar',
+            description: 'Everyone on the call sees it. Leave it empty to remove the name.',
+            hint: 'Sidebar name',
+            okLabel: 'Save',
+            initial: currentTitle,
+            allowEmpty: true,
+        });
+        if (title === null || title === currentTitle)
+            return false;
+        return (await this._do(['sidebar', 'title', title], {label: 'Naming the sidebar'})).ok;
     }
 
     // Screen sharing and settings only exist as deprecated commands so far, and
