@@ -33,7 +33,7 @@ and a crossed-out microphone when you are muted.
 | Idle | Start a call in your room, Join a link from the clipboard |
 | Incoming call | Who's calling + Answer (also as a notification with an Answer button) |
 | Calling someone | Ringing status + Cancel |
-| In a call | Title and timer (with buttons to ask an AI agent about the call and to rename it), Mute, Share my screen, Share my webcam (opens Tuple's camera picker), Control their screen, Participants (remove; on a team room call, start a sidebar with someone or invite them to yours), Main / sidebars on a team room call (your presence: present, listening, focused or away; Main and each sidebar, to move between; name your sidebar), Reactions & more (sounds, emoji and animations, raise hand, screenshot of the shared screen, transcript capture), Leave |
+| In a call | Title and timer (with buttons to ask an AI agent about the call and to rename it), Mute, Share my screen, Share my webcam (opens Tuple's camera picker), Control their screen, Participants (who has a hand raised and why someone is muted; remove; on a team room call, start a sidebar with someone or invite them to yours), Main / sidebars on a team room call (your presence: present, listening, focused or away; Main and each sidebar, to move between; name your sidebar), Reactions & more (sounds, emoji and animations, mute with a status such as "Dictating", raise hand, screenshot of the shared screen, transcript capture), Leave |
 | Always | Your name and account in the header, Live calls (calls your teammates are on that you can join, or "No live calls"), Contacts (presence dot, ⭐ favourite, click to call, or to add to the current call, remove for contacts outside your team, invite someone by email), Rooms (join, copy link, ⭐, create team room), Recent calls (opens a Markdown export, ask an AI agent about it, rename, delete, plus full-text search), your other machines, update banner, Settings, Stop Tuple, Log out |
 
 **Notices posted into the call:** when an agent or integration posts a notice or
@@ -66,8 +66,9 @@ command, the terminal for AI agents and a debug log.
   leaves out `~/.local/bin`, so the extension also looks in `~/.local/bin` and
   `$XDG_BIN_HOME`. You can also set an explicit path in Settings.
   Webcam, raise hand and the emoji / animation reactions need v2026_11_19.0,
-  and sidebars and presence need v2026_12_11.0; on older versions those items
-  are hidden.
+  sidebars and presence need v2026_12_11.0, and mute statuses need
+  v2026_12_16.0; on older versions those items are hidden. Seeing whose hand
+  is raised needs v2026_12_17.0.
 - `curl` and `sha256sum` for the "Update Tuple" item (see below).
 
 ## Install
@@ -109,7 +110,7 @@ leave it empty for the bundled one.
 | Need | CLI |
 |---|---|
 | Live state | `tuple --format json state follow`, `contacts follow`, `rooms follow`: long-running, one JSON snapshot per line, restarted with backoff if Tuple stops. `notifications follow` runs the same way, only while you're in a call |
-| Calls | `call start / accept / join / leave / mute / unmute / react / raise-hand / lower-hand`, `call participants add / remove`, `call list --joinable` and `call show` (both read when the menu opens; `state` has no call title), `call edit --title` |
+| Calls | `call start / accept / join / leave / mute / unmute / react / raise-hand / lower-hand`, `call mute --status` and `call clear-status`, `state --raw` (read when the menu opens, for raised hands), `call participants add / remove`, `call list --joinable` and `call show` (both read when the menu opens; `state` has no call title), `call edit --title` |
 | Team rooms | `call presence <present\|listening\|focused\|afk>`, `sidebar list` (read when the menu or its submenu opens; it fails outside team room calls, which hides the submenu), `sidebar start / invite / join / leave / title` |
 | AI agent | `connect [--call <id>] [-- <purpose>]`, run in a terminal |
 | Webcam | `webcam start` (opens the camera picker), `webcam stop` |
@@ -146,9 +147,13 @@ Known gaps:
   interface; if it can't be found or stops matching, the switches fall back
   to remembering what you last clicked.
 - Mute and capture switches use the call payload (`muted`, `transcribing`)
-  and fall back to remembering what you last clicked. Raise hand always
-  remembers, as nothing reports it. Presence uses each participant's
-  `presence` in `state`, else what you last picked.
+  and fall back to remembering what you last clicked. Presence uses each
+  participant's `presence` in `state`, and a mute status their `status`, else
+  what you last picked.
+- Raised hands come from `state --raw`, the only place Tuple reports them,
+  read when the menu opens. Its payload isn't documented, so `hand_raised`
+  is taken from wherever it appears in it; if it's missing, Raise hand
+  remembers what you last clicked.
 - Call history needs Tuple's capture store, which needs a transcription model.
   Without one the submenu explains that instead of listing calls.
 

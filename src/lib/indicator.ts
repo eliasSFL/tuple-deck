@@ -14,7 +14,7 @@ import {
 import {
     type Call, type CallMember, type Id, type Machine, type OngoingCall, type Reactions, type Sidebar, type Sidebars,
     type TupleState, PRESENCES, Status, callStartedAt, callTitle, callerName, formatDuration, isOnline,
-    isSelfSharing, participantsOf, presenceLabel, reactionLabel, selfMuted, selfPresence, sharerId,
+    isSelfSharing, participantsOf, presenceLabel, reactionLabel, selfMuteStatus, selfMuted, selfPresence, sharerId,
     sortContacts, sortRooms,
 } from './model.js';
 import type {Actions} from './actions.js';
@@ -51,6 +51,10 @@ export class TupleIndicator extends PanelMenu.Button {
     private _webcamGuess: boolean;
     private _capturingGuess: boolean;
     private _handGuess: boolean;
+    /** `state --raw`'s raised hands on the current call; null when it doesn't say. */
+    private _raisedHands: Set<string> | null = null;
+    /** The mute status you last set, for when `state` doesn't report it. */
+    private _statusGuess: string | null = null;
     /** The presence you last picked, for when `state` doesn't report it. */
     private _presenceGuess: string | null = null;
     /** `sidebar list` for the current call; null outside a team room call. */
@@ -92,6 +96,7 @@ export class TupleIndicator extends PanelMenu.Button {
     private _controlSwitch!: PopupMenu.PopupSwitchMenuItem;
     private _webcamSwitch!: PopupMenu.PopupSwitchMenuItem;
     private _handSwitch!: PopupMenu.PopupSwitchMenuItem;
+    private _statusItem!: LabelItem;
     private _reactionsSection!: PopupMenu.PopupMenuSection;
     private _captureSwitch!: PopupMenu.PopupSwitchMenuItem;
     private _participantsSub!: PopupMenu.PopupSubMenuMenuItem;
@@ -276,6 +281,9 @@ export class TupleIndicator extends PanelMenu.Button {
         this._muteSwitch = new PopupMenu.PopupSwitchMenuItem('Mute microphone', false);
         this._onToggle(this._muteSwitch, async state => {
             this._mutedGuess = state;
+            // Unmuting takes your status off your tile.
+            if (!state)
+                this._statusGuess = null;
             this._becomePresentIf(!state);
             this._syncPanel();
             const result = await this._actions.setMuted(state);
@@ -318,13 +326,25 @@ export class TupleIndicator extends PanelMenu.Button {
         this._reactionsSection = new PopupMenu.PopupMenuSection();
         this._moreSub.menu.addMenuItem(this._reactionsSection);
         this._moreSub.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        // The CLI doesn't report a raised hand, so this remembers what you clicked.
+        // Mutes with a reason on your tile; once set, the same item edits or removes it.
+        this._statusItem = this._item('Mute with a status…', async () => {
+            const status = await this._actions.muteWithStatus(this._muteStatus() ?? '');
+            if (status === null)
+                return;
+            this._statusGuess = status || null;
+            if (status)
+                this._mutedGuess = true;
+            this._sync();
+        }, 'microphone-disabled-symbolic');
+        this._moreSub.menu.addMenuItem(this._statusItem);
+        // Shows `state --raw`'s raised hands when it has them (see
+        // _loadRaisedHands), and otherwise remembers what you clicked.
         this._handSwitch = new PopupMenu.PopupSwitchMenuItem('Raise hand', false);
         this._onToggle(this._handSwitch, async state => {
-            this._handGuess = state;
+            this._setOwnHand(state);
             const result = await this._actions.setHandRaised(state);
             if (!result.ok) {
-                this._handGuess = !state;
+                this._setOwnHand(!state);
                 this._sync();
             }
         });
@@ -470,8 +490,39 @@ export class TupleIndicator extends PanelMenu.Button {
         const guest = settings.find(s => s.name === 'guest-mode');
         this._guestMode = guest ? guest.value : null;
         if (status === Status.IN_CALL)
-            await Promise.all([this._loadCallDetails(), this._loadSidebars()]);
+            await Promise.all([this._loadCallDetails(), this._loadSidebars(), this._loadRaisedHands()]);
         this._sync();
+    }
+
+    /** Read when the menu opens: only `state --raw` has raised hands, and following it would stream every contact. */
+    private async _loadRaisedHands() {
+        if (!this._store.has('call raise-hand'))
+            return;
+        const callKey = this._callKey;
+        const hands = await this._actions.raisedHands();
+        if (callKey !== this._callKey)
+            return;
+        this._raisedHands = hands;
+        this._sync();
+    }
+
+    /** Records your own hand going up or down, ahead of the next read. */
+    private _setOwnHand(raised: boolean) {
+        this._handGuess = raised;
+        const me = String(this._store.selfId);
+        if (raised)
+            this._raisedHands?.add(me);
+        else
+            this._raisedHands?.delete(me);
+    }
+
+    /** Why you're muted, as your tile shows it, or null. */
+    private _muteStatus(): string | null {
+        const call = this._store.call;
+        const selfId = this._store.selfId;
+        if (!(selfMuted(call, selfId) ?? this._mutedGuess))
+            return null;
+        return selfMuteStatus(call, selfId) ?? this._statusGuess;
     }
 
     private async _loadSidebars() {
@@ -552,6 +603,8 @@ export class TupleIndicator extends PanelMenu.Button {
             this._webcamGuess = false;
             this._capturingGuess = false;
             this._handGuess = false;
+            this._raisedHands = null;
+            this._statusGuess = null;
             this._presenceGuess = null;
             this._sidebars = null;
         }
@@ -657,7 +710,11 @@ export class TupleIndicator extends PanelMenu.Button {
 
         const captureKnown = call && typeof (call.transcribing ?? call.recorded) === 'boolean';
         this._setSwitch(this._captureSwitch, captureKnown ? !!(call.transcribing ?? call.recorded) : this._capturingGuess);
-        this._setSwitch(this._handSwitch, this._handGuess);
+        const hands = this._raisedHands;
+        const handRaised = (p: CallMember) => hands?.has(String(p.id)) ?? (p.isSelf && this._handGuess);
+        this._setSwitch(this._handSwitch, hands?.has(String(selfId)) ?? this._handGuess);
+        const muteStatus = this._muteStatus();
+        this._statusItem.label.text = muteStatus ? `Status: ${muteStatus}…` : 'Mute with a status…';
         this._syncReactions(this._store.reactions);
 
         setVisible(
@@ -665,6 +722,8 @@ export class TupleIndicator extends PanelMenu.Button {
             this._shareSwitch, !outgoing && this._store.has('share'),
             this._webcamSwitch, !outgoing && this._store.has('webcam'),
             this._handSwitch, !outgoing && this._store.has('call raise-hand') && this._store.has('call lower-hand'),
+            // `call mute --status` arrived together with `call clear-status`.
+            this._statusItem, !outgoing && this._store.has('call clear-status'),
             this._controlSwitch, !outgoing && this._guestMode !== null && someoneElseSharing,
             this._captureSwitch, !outgoing && this._store.has('capture'),
             this._participantsSub, !outgoing && participants.length,
@@ -692,7 +751,11 @@ export class TupleIndicator extends PanelMenu.Button {
                 onRemove: p => this._actions.removeParticipant(p),
                 onSidebar: (p, invite) => this._sidebarWith(p, invite),
             }),
-            update: (item, p) => item.update(p, {sidebar: sidebarMode(p)}),
+            update: (item, p) => item.update(p, {
+                sidebar: sidebarMode(p),
+                handRaised: handRaised(p),
+                status: p.isSelf ? muteStatus : p.status,
+            }),
         });
     }
 

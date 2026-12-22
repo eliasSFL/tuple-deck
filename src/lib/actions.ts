@@ -10,8 +10,8 @@ import {confirm, openSearchDialog, promptLoginCode, promptText} from './dialogs.
 import {
     type CallMember, type CaptureCall, type Contact, type Id, type Machine, type OngoingCall,
     type Room, type Sidebar, type Sidebars, type TupleSetting,
-    type Call, Status, captureCalls, connectArgs, holdOnFailure, terminalArgv, contactRef, firstUrl, machinesOf, ongoingCallLabel, ongoingCalls,
-    parseSettings, personName, personalRoom, presenceLabel, roomLabel, searchHits, sidebarsOf,
+    type Call, MUTE_STATUS_MAX, Status, captureCalls, connectArgs, holdOnFailure, terminalArgv, contactRef, firstUrl, machinesOf, ongoingCallLabel, ongoingCalls,
+    parseSettings, personName, personalRoom, presenceLabel, raisedHands, roomLabel, searchHits, sidebarsOf,
 } from './model.js';
 import {type Notifier, Urgency} from './notify.js';
 import type {TupleStore} from './store.js';
@@ -210,6 +210,36 @@ export class Actions {
 
     setMuted(muted: boolean): Promise<RunResult> {
         return this._do(['call', muted ? 'mute' : 'unmute'], {label: muted ? 'Muting' : 'Unmuting'});
+    }
+
+    /**
+     * Asks why you're muted, then mutes with that status on your tile. An
+     * empty answer takes the current status off without unmuting. Resolves
+     * with the new status ('' when removed), or null when nothing changed.
+     */
+    async muteWithStatus(current: string): Promise<string | null> {
+        const text = await promptText({
+            title: 'Mute with a status',
+            description: `Shown on your tile until you unmute. Up to ${MUTE_STATUS_MAX} characters.${
+                current ? ' Leave it empty to remove it.' : ''}`,
+            hint: 'Dictating',
+            okLabel: current ? 'Save' : 'Mute',
+            initial: current,
+            allowEmpty: !!current,
+        });
+        if (text === null || text === current)
+            return null;
+        if (!text)
+            return (await this._do(['call', 'clear-status'], {label: 'Removing your status'})).ok ? '' : null;
+        const status = [...text].slice(0, MUTE_STATUS_MAX).join('').trim();
+        // One argument, so a status starting with "-" isn't read as a flag.
+        return (await this._do(['call', 'mute', `--status=${status}`], {label: 'Muting'})).ok ? status : null;
+    }
+
+    /** Who has a hand raised on the current call; null when Tuple doesn't say. */
+    async raisedHands(): Promise<Set<string> | null> {
+        const result = await this._cli.run(['state', '--raw'], {timeout: 10});
+        return result.ok ? raisedHands(result.data) : null;
     }
 
     react(reaction: string): Promise<RunResult> {

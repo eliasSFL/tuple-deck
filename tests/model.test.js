@@ -5,7 +5,7 @@ import {
     Status, callPhase, callTitle, callerName, captureCalls, deriveStatus, firstUrl,
     DEFAULT_REACTIONS, applyMediaLog, connectArgs, formatDuration, holdOnFailure, terminalArgv, joinNames, notificationCards, ongoingCallLabel, ongoingCalls,
     parseHelpCommands, parseReactions, parseSettings, participantsOf, reactionLabel, roomLabel, searchHits,
-    selfMuted, selfPresence, sidebarsOf, sortContacts,
+    raisedHands, selfMuteStatus, selfMuted, selfPresence, sidebarsOf, sortContacts,
 } from '../build/lib/model.js';
 import {cleanError} from '../build/lib/cli.js';
 
@@ -62,6 +62,19 @@ eq(callerName({participants: [ada]}, ME), 'Ada Lovelace', 'caller name');
 eq(joinNames(['A', 'B', 'C']), 'A, B and C', 'joinNames 3');
 eq(formatDuration(65), '1:05', 'duration m:ss');
 eq(formatDuration(3725), '1:02:05', 'duration h:mm:ss');
+
+// -- mute status and raised hands (v2026_12_16.0 and v2026_12_17.0) --------------------
+const withStatus = {participants: [{...user, muted: true, status: ' Dictating '}, {...ada, status: ''}]};
+eq(selfMuteStatus(withStatus, ME), 'Dictating', 'own mute status from state');
+eq(participantsOf(withStatus, ME).map(p => p.status), ['Dictating', null], 'empty status -> null');
+eq(selfMuteStatus(call, ME), null, 'no mute status');
+const rawState = {
+    contacts: [{id: 9, hand_raised: true}],
+    sessions: [{participants: [{user_id: ME, hand_raised: false}, {user: {id: 1}, hand_raised: true}, {id: 3, hand_raised: true}]}],
+};
+eq([...raisedHands(rawState)], ['1', '3'], 'raised hands found anywhere but contacts');
+eq(raisedHands({sessions: [{participants: [{user_id: 1}]}]}), null, 'raw state without hands -> unknown');
+eq(raisedHands(null), null, 'no raw state -> unknown');
 
 // -- team room presence and sidebars (shapes from the v2026_12_11.0 binary) ------------
 eq(selfPresence({participants: [{id: ME, name: 'Alex', presence: 'listening'}, {id: 1, presence: 'afk'}]}, ME),

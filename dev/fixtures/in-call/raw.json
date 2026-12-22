@@ -1,0 +1,5 @@
+{"sessions": [{"call_id": "c0ffee12-3456-7890-abcd-ef0123456789", "participants": [
+  {"user_id": 1000, "hand_raised": false},
+  {"user_id": 2, "hand_raised": true},
+  {"user_id": 5, "hand_raised": false}
+]}]}

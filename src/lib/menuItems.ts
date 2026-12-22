@@ -252,6 +252,7 @@ export class ParticipantItem extends PopupMenu.PopupBaseMenuItem {
     participant!: CallMember;
     private _mic: St.Icon;
     private _name: St.Label;
+    private _status: St.Label;
     _sidebar: St.Button;
     private _sidebarMode: 'start' | 'invite' | null = null;
     private _remove: St.Button;
@@ -266,6 +267,8 @@ export class ParticipantItem extends PopupMenu.PopupBaseMenuItem {
         this._name = new St.Label({x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this.add_child(this._name);
         this.label_actor = this._name;
+        this._status = new St.Label({style_class: 'tuple-deck-dim', y_align: Clutter.ActorAlign.CENTER});
+        this.add_child(this._status);
         this._sidebar = iconButton('network-workgroup-symbolic', 'Start a sidebar',
             () => onSidebar(this.participant, this._sidebarMode === 'invite'));
         this.add_child(this._sidebar);
@@ -273,10 +276,18 @@ export class ParticipantItem extends PopupMenu.PopupBaseMenuItem {
         this.add_child(this._remove);
     }
 
-    /** `sidebar`: whether the sidebar button starts one with them, invites them to yours, or is hidden. */
-    update(participant: CallMember, {sidebar = null}: {sidebar?: 'start' | 'invite' | null} = {}) {
+    /**
+     * `sidebar`: whether the sidebar button starts one with them, invites them to yours, or is hidden.
+     * `handRaised` and `status` (why they're muted) show beside the name.
+     */
+    update(participant: CallMember, {sidebar = null, handRaised = false, status = participant.status}: {
+        sidebar?: 'start' | 'invite' | null, handRaised?: boolean, status?: string | null,
+    } = {}) {
         this.participant = participant;
-        this._name.text = participant.isSelf ? `${participant.name} (you)` : participant.name;
+        const name = participant.isSelf ? `${participant.name} (you)` : participant.name;
+        this._name.text = handRaised ? `${name} ✋` : name;
+        setSubtitle(this._status, status);
+        this.accessible_name = [name, handRaised ? 'hand raised' : '', status ?? ''].filter(Boolean).join(', ');
         this._mic.icon_name = participant.muted
             ? 'microphone-disabled-symbolic' : 'audio-input-microphone-symbolic';
         this._mic.opacity = participant.muted === null ? 0 : 255;

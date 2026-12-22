@@ -98,7 +98,7 @@ dbus-run-session -- bash -c '
 
     gnome-shell --headless --virtual-monitor 1600x900 --no-x11 > "$OUT/shell.log" 2>&1 &
     shell=$!
-    for _ in $(seq 1 240); do
+    for _ in $(seq 1 360); do
         [[ -f "$OUT/done" ]] && break
         kill -0 $shell 2>/dev/null || break
         sleep 0.5

@@ -41,6 +41,7 @@ export interface Room {
 export interface Participant extends Person {
     muted?: boolean;
     presence?: string | null;   // on team room calls: present | listening | focused | afk
+    status?: string | null;     // why they're muted, from `call mute --status`
 }
 
 export interface Call {
@@ -237,6 +238,7 @@ export interface CallMember {
     email: string | null;
     muted: boolean | null;      // null: the payload doesn't say
     presence: string | null;    // null outside team room calls
+    status: string | null;      // why they're muted; null when none or the payload doesn't say
     isSelf: boolean;
 }
 
@@ -254,6 +256,7 @@ export function participantsOf(call: Call | null | undefined, selfId: Id | null 
             email: obj.email ?? null,
             muted: typeof obj.muted === 'boolean' ? obj.muted : null,
             presence: typeof obj.presence === 'string' && obj.presence ? obj.presence : null,
+            status: typeof obj.status === 'string' && obj.status.trim() ? obj.status.trim() : null,
             isSelf: selfId !== undefined && selfId !== null && String(id) === String(selfId),
         };
     });
@@ -297,6 +300,49 @@ export function joinNames(names: string[]): string {
 export function selfMuted(call: Call | null | undefined, selfId: Id | null | undefined): boolean | null {
     const me = participantsOf(call, selfId).find(p => p.isSelf);
     return me ? me.muted : null;
+}
+
+// -- mute status and raised hands ----------------------------------------------
+
+/** The longest status `tuple call mute --status` accepts. */
+export const MUTE_STATUS_MAX = 24;
+
+/** Why you're muted, as your tile shows it, or null when the call payload has none. */
+export function selfMuteStatus(call: Call | null | undefined, selfId: Id | null | undefined): string | null {
+    return participantsOf(call, selfId).find(p => p.isSelf)?.status ?? null;
+}
+
+/**
+ * The user ids with a hand raised, from `tuple state --raw`, or null when
+ * the payload doesn't say (not in a call, or an older Tuple). The raw
+ * payload isn't documented, so this takes `hand_raised` from wherever it
+ * appears rather than from a fixed path.
+ */
+export function raisedHands(raw: Json): Set<string> | null {
+    let reported = false;
+    const ids = new Set<string>();
+    const walk = (value: unknown, depth: number) => {
+        if (!value || typeof value !== 'object' || depth > 8)
+            return;
+        if (Array.isArray(value)) {
+            value.forEach(v => walk(v, depth + 1));
+            return;
+        }
+        const obj = value as Record<string, any>;
+        if (typeof obj.hand_raised === 'boolean') {
+            reported = true;
+            const id = obj.user_id ?? obj.id ?? obj.user?.id;
+            if (obj.hand_raised && id !== undefined && id !== null)
+                ids.add(String(id));
+        }
+        for (const [key, child] of Object.entries(obj)) {
+            // The two big collections; neither is about the call.
+            if (key !== 'contacts' && key !== 'rooms')
+                walk(child, depth + 1);
+        }
+    };
+    walk(raw, 0);
+    return reported ? ids : null;
 }
 
 // -- team room presence and sidebars -------------------------------------------

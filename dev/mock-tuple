@@ -53,6 +53,7 @@ Usage:
 
 Available Commands:
   accept       Accept an incoming call
+  clear-status Take your status off your tile without unmuting
   edit         Edit a call's title or summary
   join         Join a call by person name or room URL
   leave        Leave the current call
@@ -170,6 +171,25 @@ def main():
         with open(path("state.json"), "w") as f:
             json.dump(state, f)
         print("{}")
+    elif args[:2] in (["call", "mute"], ["call", "unmute"], ["call", "clear-status"]):
+        # Like Tuple, report mute and its status on your participant in `state`.
+        state = json.loads(read("state.json", "{}"))
+        me = (state.get("user") or {}).get("id")
+        status = next((a.split("=", 1)[1] for a in args if a.startswith("--status=")), None)
+        for p in (state.get("call") or {}).get("participants") or []:
+            if isinstance(p, dict) and p.get("id") == me:
+                if args[1] != "clear-status":
+                    p["muted"] = args[1] == "mute"
+                if status:
+                    p["status"] = status
+                elif args[1] != "mute":
+                    p.pop("status", None)
+        with open(path("state.json"), "w") as f:
+            json.dump(state, f)
+        print("{}")
+    elif args == ["state", "--raw"]:
+        # Only the raw state has raised hands; raw.json is a guess at its shape.
+        print(read("raw.json", "{}") if json.loads(read("state.json", "{}")).get("in_call") else "{}")
     elif args[:2] == ["call", "list"]:
         print(read("calls.json", "[]"))
     elif args == ["whoami"]:
